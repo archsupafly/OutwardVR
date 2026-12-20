@@ -33,12 +33,13 @@ namespace OutwardVR.camera
             {
                 float xAxis = SteamVR_Actions._default.LeftJoystick.axis.x;
                 float yAxis = SteamVR_Actions._default.LeftJoystick.axis.y;
-                if (VRInstanceManager.gamepadInUse) {
+                if (VRInstanceManager.gamepadInUse)
+                {
                     xAxis = ControlsInput.MoveHorizontal(VRInstanceManager.currentPlayerId);
                     yAxis = ControlsInput.MoveVertical(VRInstanceManager.currentPlayerId);
                 }
                 _direction = __instance.transform.forward * yAxis + __instance.transform.right * xAxis;
-                  
+
             }
         }
 
@@ -118,10 +119,11 @@ namespace OutwardVR.camera
         private static void InitHeight()
         {
             camInitYHeight = Camera.main.transform.localPosition.y;
-            if (!VRInstanceManager.firstPerson && VRInstanceManager.characterInstance != null) {
+            if (!VRInstanceManager.firstPerson && VRInstanceManager.characterInstance != null)
+            {
                 VRInstanceManager.camRoot.transform.rotation = Quaternion.identity;
-                VRInstanceManager.camRoot.transform.Rotate(0, Camera.main.transform.localEulerAngles.y,0);
-            
+                VRInstanceManager.camRoot.transform.Rotate(0, Camera.main.transform.localEulerAngles.y, 0);
+
             }
         }
 
@@ -160,7 +162,7 @@ namespace OutwardVR.camera
                     }
                 }
                 else
-                    { 
+                {
                     timeHeldFor = 0;
                     thirdPersonToggled = false;
                 }
@@ -187,7 +189,7 @@ namespace OutwardVR.camera
                 }
                 catch (Exception e)
                 {
-                    Logs.WriteError(e.ToString());
+                    //Logs.WriteError(e.ToString());
                 }
                 return false;
             }
@@ -204,9 +206,9 @@ namespace OutwardVR.camera
 
             Controllers.Init();
             // Culling mask needs to be -1, otherwise worldspace HUD doesn't show up
-            Camera.main.cullingMask = -1; 
+            Camera.main.cullingMask = -1;
             // Reduce near clipping plane so the HUD can be seen when its close to the camera
-            Camera.main.nearClipPlane = NEAR_CLIP_PLANE_VALUE; 
+            Camera.main.nearClipPlane = NEAR_CLIP_PLANE_VALUE;
             Canvas UICanvas = cameraScript.TargetCharacter.CharacterUI.UIPanel.gameObject.GetComponent<Canvas>();
             Camera.main.gameObject.AddComponent<SteamVR_TrackedObject>();
             cameraScript.TargetCharacter.CharacterUI.transform.parent.localRotation = Quaternion.identity;
@@ -253,6 +255,22 @@ namespace OutwardVR.camera
 
         }
 
+
+        private static GameObject FindCharacterChildByName(Character character, string childName)
+        {
+            if (character == null)
+                return null;
+
+            Transform[] children = character.GetComponentsInChildren<Transform>(true);
+            foreach (Transform child in children)
+            {
+                if (child != null && child.name == childName)
+                    return child.gameObject;
+            }
+
+            return null;
+        }
+
         private static void SetupFirstPerson(CharacterCamera cameraScript, Camera camera)
         {
             if (VRInstanceManager.headBobOn)
@@ -281,10 +299,36 @@ namespace OutwardVR.camera
                 VRInstanceManager.activeVisualsHelmOrHead.enabled = false;
             }
             // Add any first person components
+            // Fallback: CharacterJointManager.Start may not have populated these yet.
+            if (VRInstanceManager.modelLeftHand == null)
+            {
+                VRInstanceManager.modelLeftHand = FindCharacterChildByName(cameraScript.TargetCharacter, "hand_left");
+               /* Debug.LogWarning(
+                    "[OutwardVR HandDiag] modelLeftHand fallback=" +
+                    (VRInstanceManager.modelLeftHand != null ? VRInstanceManager.modelLeftHand.name : "null")
+                );*/
+            }
+
+            if (VRInstanceManager.modelRightHand == null)
+            {
+                VRInstanceManager.modelRightHand = FindCharacterChildByName(cameraScript.TargetCharacter, "hand_right");
+               /* Debug.LogWarning(
+                    "[OutwardVR HandDiag] modelRightHand fallback=" +
+                    (VRInstanceManager.modelRightHand != null ? VRInstanceManager.modelRightHand.name : "null")
+                );*/
+            }
+
             if (VRInstanceManager.modelLeftHand != null && VRInstanceManager.leftHandIK == null)
+            {
                 VRInstanceManager.leftHandIK = VRInstanceManager.modelLeftHand.AddComponent<ArmIK>();
+               // Debug.LogWarning("[OutwardVR HandDiag] Added ArmIK to left hand: " + VRInstanceManager.modelLeftHand.name);
+            }
+
             if (VRInstanceManager.modelRightHand != null && VRInstanceManager.rightHandIK == null)
+            {
                 VRInstanceManager.rightHandIK = VRInstanceManager.modelRightHand.AddComponent<ArmIK>();
+               // Debug.LogWarning("[OutwardVR HandDiag] Added ArmIK to right hand: " + VRInstanceManager.modelRightHand.name);
+            }
             if (VRInstanceManager.modelPlayerHead != null && VRInstanceManager.modelPlayerHead.GetComponent<FixHeadRotation>() == null)
                 VRInstanceManager.fixHeadRotationInstance = VRInstanceManager.modelPlayerHead.AddComponent<FixHeadRotation>();
             // Add vr capabilities to the weapons
@@ -359,14 +403,16 @@ namespace OutwardVR.camera
                 float yMovement = 0;
                 float xRot = SteamVR_Actions._default.RightJoystick.axis.x;
 
-                if (!MiscPatches.characterUIInstance.IsMenuFocused && !MiscPatches.characterUIInstance.IsDialogueInProgress) {
+                if (!MiscPatches.characterUIInstance.IsMenuFocused && !MiscPatches.characterUIInstance.IsDialogueInProgress)
+                {
                     if (VRInstanceManager.gamepadInUse)
                     {
                         xMovement = ControlsInput.MoveHorizontal(VRInstanceManager.currentPlayerId);
                         yMovement = ControlsInput.MoveVertical(VRInstanceManager.currentPlayerId);
                         xRot = ControlsInput.RotateCameraHorizontal(VRInstanceManager.currentPlayerId);
                     }
-                    else {
+                    else
+                    {
                         yMovement = (SteamVR_Actions._default.LeftJoystick.GetAxis(SteamVR_Input_Sources.Any).y > 0.85f ? 1f : (SteamVR_Actions._default.LeftJoystick.GetAxis(SteamVR_Input_Sources.Any).y < -0.85f ? -1f : SteamVR_Actions._default.LeftJoystick.GetAxis(SteamVR_Input_Sources.Any).y));
                         xMovement = (SteamVR_Actions._default.LeftJoystick.GetAxis(SteamVR_Input_Sources.Any).x > 0.85f ? 1f : (SteamVR_Actions._default.LeftJoystick.GetAxis(SteamVR_Input_Sources.Any).x < -0.85f ? -1f : SteamVR_Actions._default.LeftJoystick.GetAxis(SteamVR_Input_Sources.Any).x));
                         ___m_modifMoveInput.x += xMovement * 4;
@@ -457,7 +503,7 @@ namespace OutwardVR.camera
                     //    camPosition.y = camInitYHeight * -1;
                     Camera.main.transform.parent.localPosition = camPosition;
                 }
-                
+
 
                 // ========= Mix of custom and default code to enable sideways and backwards movement =========
                 // This allows the player to move side to side only if a menu isn't open and they're not in dialogue
@@ -477,10 +523,12 @@ namespace OutwardVR.camera
                         ___m_inputMoveVector.y = yMovement * 4f;
 
                     // Keep forward sprint movement from exceeding 9 and keep everything else to  -4 to 4
-                    if (m_char.Sprinting) { 
+                    if (m_char.Sprinting)
+                    {
                         ___m_inputMoveVector.y = Mathf.Clamp(___m_inputMoveVector.y, -4, 9);
                     }
-                    else {
+                    else
+                    {
                         ___m_inputMoveVector.y = Mathf.Clamp(___m_inputMoveVector.y, -4, 4);
                         ___m_inputMoveVector.x = Mathf.Clamp(___m_inputMoveVector.x, -4, 4);
 
@@ -498,7 +546,7 @@ namespace OutwardVR.camera
                 // Between 0.5 to 2, and -2 to -0.5 are sweet spots where the horizontal movements gets really janky and slow, so increase movement speed manually here
                 //if ((inverseMove.x > 0.5 && inverseMove.x < 2) || (inverseMove.x < -0.5 && inverseMove.x > -2))
                 //    inverseMove.x *= 2f;
-              
+
                 if (m_char.AnimatorInitialized)
                 {
                     animator.SetFloat("moveSide", inverseMove.x);
@@ -570,8 +618,39 @@ namespace OutwardVR.camera
                         else if (targetSys.Locked)
                             VRInstanceManager.camRoot.transform.rotation = __instance.transform.rotation;
                         VRInstanceManager.camRoot.transform.Rotate(0f, clampedDiff * -1, 0f, Space.World);
+
+                        /*commenting out for smooth turn
                         clampedDiff += xRot * OptionManager.Instance.GetMouseSense(MenuManager.Instance.MapOwnerPlayerID);
                         __instance.transform.Rotate(0f, clampedDiff, 0f);
+                        */
+
+                        // === Begin Snap Turning Modification ===
+                        const float snapTurnAngle = 30f;
+                        const float snapTurnCooldown = 0.3f;
+                        if (!VRInstanceManager.gamepadInUse)
+                        {
+                            float snapInput = SteamVR_Actions._default.RightJoystick.axis.x;
+
+                            if (Time.time - VRInstanceManager.lastSnapTurnTime >= snapTurnCooldown)
+                            {
+                                if (snapInput > 0.8f)
+                                {
+                                    __instance.transform.Rotate(0f, snapTurnAngle, 0f);
+                                    VRInstanceManager.lastSnapTurnTime = Time.time;
+                                }
+                                else if (snapInput < -0.8f)
+                                {
+                                    __instance.transform.Rotate(0f, -snapTurnAngle, 0f);
+                                    VRInstanceManager.lastSnapTurnTime = Time.time;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            clampedDiff += xRot * OptionManager.Instance.GetMouseSense(MenuManager.Instance.MapOwnerPlayerID);
+                            __instance.transform.Rotate(0f, clampedDiff, 0f);
+                        }
+                        // === End Snap Turning Modification ===
 
 
                     }
@@ -602,6 +681,6 @@ namespace OutwardVR.camera
                 return false;
             }
         }
-   
+
     }
 }

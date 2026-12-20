@@ -17,11 +17,14 @@ namespace OutwardVR.combat
 
         // To be registered as swinging, the swing needs to reach a velocity of 1.6 which is kind of slow
         // but players shouldn't have to swing fast to actualy swing (going on saints and sinners logic)
-        private const float VELOCITY_THRESHOLD = 1.6f;
+        // CHANGE:: 1.6f to 0.5f to make more skyrimlike
+        private const float VELOCITY_THRESHOLD = 0.5f;
         // A swing at the threshold velocity needs to be maintained for 0.35f seconds for it to be a full swing
-        private const float SWING_MAINTAINED_THRESHOLD = 0.35f;
+        // CHANGE:: 0.35f to 0.15f to make more skyrimlike
+        private const float SWING_MAINTAINED_THRESHOLD = 0.15f;
         // No matter how fast the player swings, it must be maintained for atleast 0.08 seconds
-        private const float SWING_MAINTAINED_MIN = 0.08f;
+        // CHANGE:: 0.08f to 0.03f to make more skyrimlike
+        private const float SWING_MAINTAINED_MIN = 0.03f;
         // Threshold - min is what this value represents, this is the time difference allowed to be modified by reaching a velocity beyond threshold
         private const float SWING_VELOCITY_TIME_MODIFIER = SWING_MAINTAINED_THRESHOLD - SWING_MAINTAINED_MIN;
         // A velocity of 6 is pretty fast, players really shouldn't go beyond this
@@ -50,9 +53,10 @@ namespace OutwardVR.combat
         private const float SWORD_MIN_BLOCK_RANGE = 0.825f;
         private const float BLOCK_DELAY = 0.45f;
         private float attackDelay = 0.45f;
+        /*commenting out to make more skyrim like
         private float delayLength = 0f;
         private bool delayAttack = false;
-        private float delayStartTime;
+        private float delayStartTime;*/
 
         private const float STAB_MAINTAINED_THRESHOLD = 0.15f;
         private const float STAB_MAINTAINED_MIN = 0.05f;
@@ -62,7 +66,8 @@ namespace OutwardVR.combat
 
         private Weapon weaponInstance;
 
-        private const float STAB_POSITION_RANGE = 0.8f;
+        // CHANGE:: 0.8f to 1.2f to make more skyrimlike
+        private const float STAB_POSITION_RANGE = 1.2f;
 
         // When triggering the Hit function, the direction of the swing is passed in but it needs to be multiplied by a modifier to make it actually do something
         private float weaponDirectionModifier = 5;
@@ -70,11 +75,93 @@ namespace OutwardVR.combat
         private Vector3 lastPosition = Vector3.zero;
 
         private bool isLeftHand = false;
+        private bool ensuredCharacterHandIK = false;
 
 
-        private void OnDisable() {
+        private void OnDisable()
+        {
             // Need to do this so it reruns InitVars when enabled again, but cant use OnEnable because the weapon won't be equipped when its ran so just use the InitVars call in Update()
             handIK = null;
+        }
+
+        private void EnsureArmIKOnCharacterHandBones()
+        {
+            if (ensuredCharacterHandIK || characterInstance == null)
+                return;
+
+            ensuredCharacterHandIK = true;
+
+            Transform[] allBones = characterInstance.GetComponentsInChildren<Transform>(true);
+            int added = 0;
+            int skipped = 0;
+
+            foreach (Transform bone in allBones)
+            {
+                if (bone == null)
+                    continue;
+
+                bool isLeftBone = bone.name == "hand_left";
+                bool isRightBone = bone.name == "hand_right";
+
+                if (!isLeftBone && !isRightBone)
+                    continue;
+
+                if (bone.GetComponent<ArmIK>() != null)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                // ArmIK expects real skeletal hand bones with finger children.
+                // This avoids adding ArmIK to placeholder/slot objects that happen to share the same name.
+                int requiredChildren = isLeftBone ? 7 : 6;
+                if (bone.childCount < requiredChildren)
+                {
+                    /*Debug.LogWarning(
+                        "[OutwardVR MeleeDiag] Skipping hand bone candidate with too few children. " +
+                        "bone=" + bone.name +
+                        " id=" + bone.gameObject.GetInstanceID() +
+                        " childCount=" + bone.childCount +
+                        " requiredChildren=" + requiredChildren
+                    );*/
+                    continue;
+                }
+
+                try
+                {
+                    ArmIK ik = bone.gameObject.AddComponent<ArmIK>();
+
+                    if (isLeftBone && VRInstanceManager.leftHandIK == null)
+                        VRInstanceManager.leftHandIK = ik;
+                    else if (isRightBone && VRInstanceManager.rightHandIK == null)
+                        VRInstanceManager.rightHandIK = ik;
+
+                    added++;
+
+                    /*Debug.LogWarning(
+                        "[OutwardVR MeleeDiag] Added ArmIK to character hand bone. " +
+                        "bone=" + bone.name +
+                        " id=" + bone.gameObject.GetInstanceID() +
+                        " parent=" + (bone.parent != null ? bone.parent.name : "null") +
+                        " childCount=" + bone.childCount
+                    );*/
+                }
+                catch (System.Exception e)
+                {
+                    /*Debug.LogWarning(
+                        "[OutwardVR MeleeDiag] Failed adding ArmIK to character hand bone. " +
+                        "bone=" + bone.name +
+                        " id=" + bone.gameObject.GetInstanceID() +
+                        " error=" + e
+                    );*/
+                }
+            }
+
+           /* Debug.LogWarning(
+                "[OutwardVR MeleeDiag] EnsureArmIKOnCharacterHandBones complete. " +
+                "added=" + added +
+                " skippedExisting=" + skipped
+            );*/
         }
 
         private void InitVars()
@@ -87,11 +174,62 @@ namespace OutwardVR.combat
                 characterInstance = weaponInstance.OwnerCharacter;
             if (characterInstance.Sheathed)
                 return;
-            
+
+            // The right-hand weapon handler is guaranteed to run when a weapon is equipped.
+            // Use it to attach ArmIK to any real left/right hand bones that the earlier camera setup missed,
+            // so offhand items/shields/lanterns follow the left motion controller too.
+            EnsureArmIKOnCharacterHandBones();
+
             if (handIK == null)
-                handIK = transform.parent.parent.parent.GetComponent<ArmIK>();
-            if (handIK.name == "hand_left")
-                isLeftHand = true;
+            {
+                Transform p1 = transform.parent;
+                Transform p2 = p1 != null ? p1.parent : null;
+                Transform p3 = p2 != null ? p2.parent : null;
+
+                // The weapon visual tells us the exact in-game hand bone it is attached under.
+                // Older code assumed this was always the same hand_right/hand_left object that CameraHandler cached,
+                // but recent runs show there can be multiple similarly-named hand bones.
+                handIK = p3 != null ? p3.GetComponent<ArmIK>() : null;
+
+                if (handIK == null)
+                    handIK = GetComponentInParent<ArmIK>();
+
+                if (handIK == null && p3 != null && (p3.name == "hand_right" || p3.name == "hand_left"))
+                {
+                   /* Debug.LogWarning(
+                        "[OutwardVR MeleeDiag] Adding ArmIK directly to weapon hand bone. " +
+                        "weaponObj=" + name +
+                        " handBone=" + p3.name +
+                        " handBoneId=" + p3.gameObject.GetInstanceID() +
+                        " p1=" + (p1 != null ? p1.name : "null") +
+                        " p2=" + (p2 != null ? p2.name : "null")
+                    );*/
+
+                    handIK = p3.gameObject.AddComponent<ArmIK>();
+                }
+
+                if (handIK == null)
+                {
+                    /*Debug.LogWarning(
+                        "[OutwardVR MeleeDiag] handIK is still NULL. " +
+                        "weaponObj=" + name +
+                        " self=" + transform.name +
+                        " p1=" + (p1 != null ? p1.name : "null") +
+                        " p2=" + (p2 != null ? p2.name : "null") +
+                        " p3=" + (p3 != null ? p3.name : "null")
+                    );*/
+                    return;
+                }
+
+               /* Debug.LogWarning(
+                    "[OutwardVR MeleeDiag] handIK resolved. " +
+                    "weaponObj=" + name +
+                    " handIK=" + handIK.name +
+                    " handIKId=" + handIK.gameObject.GetInstanceID()
+                );*/
+            }
+
+            isLeftHand = handIK.name == "hand_left";
             if (isLeftHand && characterInstance.LeftHandWeapon.CurrentVisual.name != name)
                 return;
             else if (!isLeftHand && characterInstance.CurrentWeapon.CurrentVisual.name != name)
@@ -99,19 +237,25 @@ namespace OutwardVR.combat
 
             // The two BASE vars were made based on the iron swords reach, so by dividing the reach of the current weapon by the iron swords reach, 
             // we get a modifier value to multiply the raycast length by.
-            raycastLength = weaponInstance.Reach / BASE_WEAPON_REACH * BASE_RAYCAST_LENGTH;
+            // CHANGE:: added * 1.8f to make more skyrimlike
+            raycastLength = weaponInstance.Reach / BASE_WEAPON_REACH * BASE_RAYCAST_LENGTH * 1.8f;
 
             if (weaponInstance.Type == Weapon.WeaponType.Halberd_2H ||
                 weaponInstance.Type == Weapon.WeaponType.Sword_2H ||
                 weaponInstance.Type == Weapon.WeaponType.Axe_2H ||
                 weaponInstance.Type == Weapon.WeaponType.Mace_2H ||
                 weaponInstance.Type == Weapon.WeaponType.Spear_2H
-            ) { 
-                attackDelay = 0.7f;
-                weaponDirectionModifier = 7.5f;
+            )
+            {
+                // CHANGE:: 0.7f to 0.25 to make more skyrim like
+                attackDelay = 0.25f;
+                // CHANGE:: 7.5f to 6f to make more skyrim like
+                weaponDirectionModifier = 6f;
             }
-            else if (weaponInstance.Type == Weapon.WeaponType.Dagger_OH) { 
-                attackDelay = 0.2f;
+            else if (weaponInstance.Type == Weapon.WeaponType.Dagger_OH)
+            {
+                // CHANGE:: 0.2f to 0.1f to make more skyrim like
+                attackDelay = 0.1f;
                 weaponDirectionModifier = 3.5f;
             }
             if (isLeftHand)
@@ -141,17 +285,18 @@ namespace OutwardVR.combat
         {
             if (!NetworkLevelLoader.Instance.IsOverallLoadingDone || !NetworkLevelLoader.Instance.AllPlayerReadyToContinue || !gameObject.GetActive())
                 return;
-            if (handIK == null || characterInstance == null  || raycastLength == 0f)
+            if (handIK == null || characterInstance == null || raycastLength == 0f)
                 InitVars();
+            /*commenting out to make more skyrim like
             if (delayAttack && Time.time - delayStartTime > delayLength) { 
                 delayAttack = false;
                 CameraHandler.UnfreezeMovement();
             }
             else if (delayAttack)
-                return;
+                return;*/
             if (characterInstance.LeftHandWeapon != null && characterInstance.LeftHandWeapon.Type == Weapon.WeaponType.Shield && characterInstance.Blocking)
                 return;
-            
+
 
             float swingVelocity;
             if (isLeftHand)
@@ -161,7 +306,8 @@ namespace OutwardVR.combat
             // Only call the slash/hit/stab functions if the velocity is over the threshold, otherwise its wasting resources
             if (swingVelocity < VELOCITY_THRESHOLD)
                 DetectBlock(swingVelocity);
-            else { 
+            else
+            {
                 DetectSlash(swingVelocity);
                 DetectStab(swingVelocity);
                 DetectHit(swingVelocity);
@@ -180,8 +326,9 @@ namespace OutwardVR.combat
             }
             else if (swingVelocity < VELOCITY_THRESHOLD && isSwinging)
             {
+                /*commenting out to make more skyrim like
                 if (swingFired)
-                    SetDelay(attackDelay);
+                    SetDelay(attackDelay);*/
                 resetSwingVariables();
             }
 
@@ -190,12 +337,14 @@ namespace OutwardVR.combat
         }
 
 
-        private void DetectHit(float swingVelocity) {
+        private void DetectHit(float swingVelocity)
+        {
             Vector3 raycastDirection = transform.right * -1;
-                 
+
             if (isSwinging && !hasHit && Physics.Raycast(handIK.transform.position, raycastDirection, out hit, raycastLength, LayerMask.GetMask("Hitbox")) && !hit.collider.GetComponent<Hitbox>().m_ownerChar.IsLocalPlayer)
                 hasHit = true;
-            if (swingFired && hasHit && !hitFired && characterInstance.HasEnoughStamina(weaponInstance.StamCost)) {
+            if (swingFired && hasHit && !hitFired /* && characterInstance.HasEnoughStamina(weaponInstance.StamCost) removing stamina check to be more skyrimlike*/)
+            {
                 hitFired = true;
                 // Try and add direction here cos I think it'll make enemies bodies ragdoll in that direction if they die
                 //Vector3 direction = (SteamVR_Actions._default.RightHandPose.localPosition - SteamVR_Actions._default.RightHandPose.lastLocalPosition) * 4;
@@ -203,13 +352,15 @@ namespace OutwardVR.combat
                 weaponInstance.HasHit(hit, direction);
             }
             // Update the last position only after we've checked for a hit
-            if (isSwinging && swingVelocity >= VELOCITY_THRESHOLD) { 
+            if (isSwinging && swingVelocity >= VELOCITY_THRESHOLD)
+            {
                 lastPosition = handIK.transform.position;
             }
         }
 
 
-        private void DetectBlock(float swingVelocity) {
+        private void DetectBlock(float swingVelocity)
+        {
             // This checks if the swords right is pointed in the same direction as the bodies right, if its == 1 then its pointing exactly the same direction
             // but we want some leeway so the sword doesn't have to be h,eld exactly at the bodies right.
             float blockingRange = Mathf.Abs(Vector3.Dot(transform.right, characterInstance.transform.right));
@@ -228,16 +379,17 @@ namespace OutwardVR.combat
                 // Only delay after blocking if the player has been hit, since blocking can easily be triggered by accident
                 if (WeaponPatches.hitWhileBlocking)
                 {
-                    SetDelay(BLOCK_DELAY);
+                    //SetDelay(BLOCK_DELAY); commenting to make more skyrim like
                     WeaponPatches.hitWhileBlocking = false;
                 }
             }
             // The player can come out of a block swinging above the threshold so we need this to catch that and delay them if need be
+            /*commenting out to make more skyrim like
             if (swingVelocity >= VELOCITY_THRESHOLD && isBlocking && WeaponPatches.hitWhileBlocking)
             {
                 SetDelay(BLOCK_DELAY);
                 WeaponPatches.hitWhileBlocking = false;
-            }
+            }*/
         }
 
 
@@ -250,31 +402,32 @@ namespace OutwardVR.combat
             if (isSwinging && !swingFired && Time.time - swingStart >= SWING_MAINTAINED_THRESHOLD - SWING_VELOCITY_TIME_MODIFIER * ((swingVelocity - VELOCITY_THRESHOLD) / MAX_VELOCITY_MINUS_THRESHOLD))
             {
                 swingFired = true;
-                if (characterInstance.HasEnoughStamina(weaponInstance.StamCost))
-                {
-                    // Figure out what the attack ID's for different combos are and for heavy attacks then manually set these values here or something
-                    int attackType = SteamVR_Actions._default.ButtonA.stateDown ? 0 : 1;
-                    characterInstance.AttackInput(attackType, characterInstance.m_nextAttackID);
-                    characterInstance.HitStarted(attackType);
-                }
+                //if (characterInstance.HasEnoughStamina(weaponInstance.StamCost)) removing stamina check to be more skyrim like
+                //{
+                // Figure out what the attack ID's for different combos are and for heavy attacks then manually set these values here or something
+                int attackType = SteamVR_Actions._default.ButtonA.stateDown ? 0 : 1;
+                characterInstance.AttackInput(attackType, characterInstance.m_nextAttackID);
+                characterInstance.HitStarted(attackType);
+                //}
             }
         }
 
 
-        private void DetectStab(float swingVelocity) {
+        private void DetectStab(float swingVelocity)
+        {
             if (possibleStab && Mathf.Abs(Vector3.Dot(transform.right, characterInstance.transform.forward)) < STAB_POSITION_RANGE)
                 possibleStab = false;
 
             if (!swingFired && possibleStab && Time.time - swingStart >= STAB_MAINTAINED_THRESHOLD - STAB_VELOCITY_TIME_MODIFIER * ((swingVelocity - VELOCITY_THRESHOLD) / MAX_VELOCITY_MINUS_THRESHOLD))
             {
                 swingFired = true;
-                if (characterInstance.HasEnoughStamina(weaponInstance.StamCost))
-                {
-                    // Figure out what the attack ID's for different combos are and for heavy attacks then manually set these values here or something
-                    int attackType = SteamVR_Actions._default.ButtonA.stateDown ? 0 : 1;
-                    characterInstance.AttackInput(attackType, characterInstance.m_nextAttackID);
-                    characterInstance.HitStarted(attackType);
-                }
+                //if (characterInstance.HasEnoughStamina(weaponInstance.StamCost)) removing stamina check to be more skyrim like
+                //{
+                // Figure out what the attack ID's for different combos are and for heavy attacks then manually set these values here or something
+                int attackType = SteamVR_Actions._default.ButtonA.stateDown ? 0 : 1;
+                characterInstance.AttackInput(attackType, characterInstance.m_nextAttackID);
+                characterInstance.HitStarted(attackType);
+                //}
             }
         }
 
@@ -288,6 +441,7 @@ namespace OutwardVR.combat
             isSwinging = false;
         }
 
+        /*commenting out to make more skyrim like
         private void SetDelay(float timeToDelay)
         {
             delayLength = timeToDelay;
@@ -295,6 +449,6 @@ namespace OutwardVR.combat
             delayAttack = true;
             CameraHandler.SetFreezeMovement();
         }
-
+        */
     }
 }

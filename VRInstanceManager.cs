@@ -49,6 +49,9 @@ namespace OutwardVR
         public static VRCrouch crouchInstance;
         private static float timeLastToggled = 0;
 
+        //keeps track of snap turn
+        public static float lastSnapTurnTime = 0f;
+
         public static void ToggleHeadBob() { 
             headBobOn = !headBobOn;
             PlayerPrefs.SetInt("headBobOn", headBobOn ? 1 : 0);

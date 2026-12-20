@@ -1,5 +1,8 @@
 ﻿using OutwardVR.input;
+using System.IO;
+using System.Linq;
 using UnityEngine;
+using UnityEngine.TextCore;
 using Valve.VR;
 using Valve.VR.Extras;
 using static MapMagic.ObjectPool;
@@ -54,14 +57,73 @@ namespace OutwardVR.body
 
         private Character character;
 
+        // ====== Body-hide internals ======
+        private Transform _visualRoot;
+        private int _lastVisualsHash = 0;
+        private float _nextHideSweepAt = 0f;
+
+        // Prefixes/names we want to hide (match is case-insensitive "contains")
+        private static readonly string[] HIDE_TARGETS = new[]
+        {
+            "body",     // base nude body
+            "mbody0",     // base nude body
+            "mbody",      // fallback
+            "torso_",     // shirts/robes
+            "leg_",       // pants
+            "foot_",      // boots
+            "armor_",     // most armor pieces
+            "cape_",      // capes
+            "backpack",   // backpack meshes (optional: comment out if you want backpacks visible)
+            "3000"        // many armor renderers are named like 3000xxx_...
+        };
+
+        // Things we should NEVER hide (weapon slots, particles on weapons, etc.)
+        private static readonly string[] ALWAYS_KEEP = new[]
+        {
+            "weapon", "hand", "handslot", "lantern", "sheathe", "quiver",
+            "trail", "itemhighlight", "vfx", "sword", "bow", "arrow", "spear", "mace", "axe"
+        };
+
+        // ===== VR gloves (super-minimal) =====
+        private GameObject _gloveL, _gloveR;
+        private static bool _gloveBundleTried = false;
+        private static GameObject _glovePrefabL, _glovePrefabR;
+
+        // optional per-model offsets (keep zero if your bundle is already aligned)
+        private static readonly Vector3 GLOVE_L_POS = new Vector3(0f, 0f, 0f);
+        private static readonly Vector3 GLOVE_R_POS = new Vector3(0.025f, 0f, 0f);
+        private static readonly Vector3 GLOVE_L_ROT = new Vector3(270f, 180f, 0f); 
+        private static readonly Vector3 GLOVE_R_ROT = new Vector3(270f, 180f, 0f);
+        private static readonly Vector3 GLOVE_SCALE = Vector3.one;
+
+
+
+
         // Start is called before the first frame update
         void Awake()
         {
             Init();
+
+            // Grab the character’s visual root once we have a Character
+            var ch = GetComponentInParent<Character>();
+            if (ch != null)
+            {
+                _visualRoot = ch.Visuals != null ? ch.Visuals.transform : null;
+                ForceHideBodySweep();   // first pass immediately
+            }
+
         }
 
         void Init()
         {
+
+            // Initialize HideBodyManager once player is ready
+            /*Character character = GetComponentInParent<Character>();
+            if (character != null)
+            {
+                HideBodyManager.Initialize(character);
+            }*/
+
             //initial array
             Bones = new Transform[ChainLength + 1];
             fingers = new GameObject[5];
@@ -155,8 +217,89 @@ namespace OutwardVR.body
             if (isLeftHand && character.CurrentWeapon != null && character.CurrentWeapon.TwoHanded && character.CurrentWeapon.TwoHand != Equipment.TwoHandedType.DualWield && character.CurrentWeapon.Type != Weapon.WeaponType.Bow) {
                 ChangeWeapon(true);
             }
+
+            // try to load VR Gloves bundle, spawn glove prefabs and parent to hand bones
+            EnsureGloves();
+            ApplyGloveVisibility();
+
         }
 
+        // Core HideBody Logic
+        // Do one full sweep and re-hide everything that should be hidden
+        private void ForceHideBodySweep()
+        {
+            if (_visualRoot == null) return;
+
+            // Disable only renderers we consider “body/armor”—never kill bones / transforms.
+            var renderers = _visualRoot.GetComponentsInChildren<Renderer>(true);
+            foreach (var r in renderers)
+            {
+                string n = r.gameObject.name.ToLowerInvariant();
+
+                // Don’t touch weapons/slots/vfx/etc.
+                if (ALWAYS_KEEP.Any(k => n.Contains(k)))
+                    continue;
+
+                // Hide body/armor pieces
+                if (HIDE_TARGETS.Any(h => n.Contains(h)))
+                {
+                    r.enabled = false; // safer than SetActive(false)
+                    continue;
+                }
+            }
+
+            // Store new hash and schedule a small follow-up check (covers late-spawned visuals)
+            _lastVisualsHash = ComputeVisualsHash(_visualRoot);
+            _nextHideSweepAt = Time.time + 0.5f; // modest watchdog
+        }
+
+        // Fast-ish “fingerprint” of the current visuals state so we know when to re-apply
+        private int ComputeVisualsHash(Transform root)
+        {
+            unchecked
+            {
+                int hash = 17;
+                var renderers = root.GetComponentsInChildren<Renderer>(true);
+                hash = hash * 31 + renderers.Length;
+
+                // Incorporate renderer GO names + enabled flags + parent path depth
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    var r = renderers[i];
+                    hash = hash * 31 + (r.enabled ? 1 : 0);
+                    hash = hash * 31 + r.gameObject.name.GetHashCode();
+
+                    // light-weight path contribution
+                    var p = r.transform.parent;
+                    int depth = 0;
+                    while (p != null && depth < 4) { hash = hash * 23 + p.name.GetHashCode(); p = p.parent; depth++; }
+                }
+                return hash;
+            }
+        }
+
+        // Periodically and reactively ensure the body stays hidden
+        private void MaintainHiddenBody()
+        {
+            // Visuals may not be ready yet early in scene loads
+            if (_visualRoot == null)
+            {
+                var ch = GetComponentInParent<Character>();
+                if (ch != null && ch.Visuals != null)
+                {
+                    _visualRoot = ch.Visuals.transform;
+                    ForceHideBodySweep();
+                }
+                return;
+            }
+
+            // Re-run if the visuals structure changed OR a small watchdog timer fires
+            int currentHash = ComputeVisualsHash(_visualRoot);
+            if (currentHash != _lastVisualsHash || Time.time >= _nextHideSweepAt)
+            {
+                ForceHideBodySweep();
+            }
+        }
 
         public void ChangeWeapon(bool isValidTwoHandWeapon) {
             if (isLeftHand && isValidTwoHandWeapon)
@@ -179,6 +322,12 @@ namespace OutwardVR.body
         void LateUpdate()
         {
             ResolveIK();
+
+            // keep the body hidden across rebuilds
+            MaintainHiddenBody();  
+
+            // Safety: if bones were rebuilt (scene reload, sleep, etc.), re-parent gloves
+            ApplyGloveVisibility();
         }
 
         private void ResolveIK()
@@ -186,7 +335,7 @@ namespace OutwardVR.body
             if (Target == null || BonesLength.Length != ChainLength)
             {
                 Init();
-                Logs.WriteWarning(name + " target is null");
+                //Logs.WriteWarning(name + " target is null");
             }
 
             Vector3 targetPosition = Target.position;
@@ -363,6 +512,92 @@ namespace OutwardVR.body
             }
         }
 
-     
+
+
+        //VR GLOVES HELPER METHODS
+        private void EnsureGloves()
+        {
+            // We only ever spawn ONE glove per ArmIK instance (left ArmIK spawns left glove, right spawns right glove)
+            if (isLeftHand)
+            {
+                if (_gloveL != null) return;
+            }
+            else
+            {
+                if (_gloveR != null) return;
+            }
+
+            // Load prefabs once from bundle
+            if (!_gloveBundleTried && (_glovePrefabL == null || _glovePrefabR == null))
+            {
+                _gloveBundleTried = true;
+                try
+                {
+                    string path = Path.Combine(BepInEx.Paths.PluginPath, "vrgloves.bundle");
+                    var bundle = AssetBundle.LoadFromFile(path);
+                    if (bundle == null)
+                    {
+                        //Debug.Log("[ArmIK] vrgloves.bundle not found at: " + path);
+                    }
+                    else
+                    {
+                        _glovePrefabL = bundle.LoadAsset<GameObject>("LeftGlove");
+                        _glovePrefabR = bundle.LoadAsset<GameObject>("RightGlove");
+
+                       // if (_glovePrefabL == null) Debug.Log("[ArmIK] LeftGlove prefab not found in bundle.");
+                       // if (_glovePrefabR == null) Debug.Log("[ArmIK] RightGlove prefab not found in bundle.");
+                    }
+                }
+                catch (System.Exception e)
+                {
+                   // Debug.Log("[ArmIK] Exception loading vrgloves.bundle: " + e);
+                }
+            }
+
+            // Parent to the IK-driven in-game hand (NOT the controller target)
+            // At this point Init() has run and 'transform' is the in-game hand bone.
+            Transform handBone = transform;
+
+            if (isLeftHand)
+            {
+                if (_glovePrefabL == null || handBone == null) return;
+
+                _gloveL = Instantiate(_glovePrefabL, handBone, false);
+                _gloveL.name = "VRGlove_Left";
+                _gloveL.transform.localPosition = GLOVE_L_POS;
+                _gloveL.transform.localRotation = Quaternion.Euler(GLOVE_L_ROT);
+                _gloveL.transform.localScale = GLOVE_SCALE;
+                _gloveL.SetActive(true);
+
+              //  Debug.Log("[ArmIK] Spawned LeftGlove under hand_left bone.");
+            }
+            else
+            {
+                if (_glovePrefabR == null || handBone == null) return;
+
+                _gloveR = Instantiate(_glovePrefabR, handBone, false);
+                _gloveR.name = "VRGlove_Right";
+                _gloveR.transform.localPosition = GLOVE_R_POS;
+                _gloveR.transform.localRotation = Quaternion.Euler(GLOVE_R_ROT);
+                _gloveR.transform.localScale = GLOVE_SCALE;
+                _gloveR.SetActive(true);
+
+              //  Debug.Log("[ArmIK] Spawned RightGlove under hand_right bone.");
+            }
+        }
+
+        // No longer hide gloves based on weapons — we want them always visible.
+        // Keep this function stubbed so your existing calls don't break builds.
+        private void ApplyGloveVisibility()
+        {
+            if (_gloveL) _gloveL.SetActive(true);
+            if (_gloveR) _gloveR.SetActive(true);
+        }
+
+
+
+
+
+
     }
 }
